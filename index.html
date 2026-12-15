@@ -1,0 +1,84 @@
+<?php
+declare(strict_types=1);
+
+define('ROOT_DIR', __DIR__);
+
+require ROOT_DIR . '/config/koneksi.php';
+$ADMIN_AUTH = require ROOT_DIR . '/config/auth.php';
+$TABEL      = require ROOT_DIR . '/config/tabel.php';
+require ROOT_DIR . '/inc/helpers.php';
+require ROOT_DIR . '/inc/handler.php';
+
+/* =========================================================================
+   ROUTING & PEMROSESAN REQUEST (POST / GET)
+   ========================================================================= */
+$page  = is_string($_GET['page'] ?? null) ? $_GET['page'] : 'beranda';
+$admin = !empty($_SESSION['admin']);
+$lacak = null;
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$_POST && !$_FILES && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+    flash('gagal', 'Total ukuran berkas melebihi batas server. Perkecil ukuran berkas (maksimal 2 MB per berkas).');
+    alihkan('index.php?page=beranda');
+}
+
+if (isset($_GET['unduh'])) {
+    if (!$admin) alihkan('index.php?page=login');
+    unduh_berkas((string) $_GET['unduh']);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!hash_equals($_SESSION['csrf'], input('csrf'))) {
+        flash('gagal', 'Sesi formulir kedaluwarsa. Silakan ulangi.');
+        alihkan('index.php?page=beranda');
+    }
+    $aksi = input('aksi');
+    if ($aksi === 'login')           handler_login($ADMIN_AUTH);
+    if ($aksi === 'ajukan')          handler_ajukan();
+    if ($aksi === 'revisi_berkas')   handler_revisi_berkas();
+    if ($aksi === 'otorisasi_cetak') handler_otorisasi_cetak();
+    if ($aksi === 'logout')          { $_SESSION = []; session_regenerate_id(true); alihkan('index.php'); }
+    if (in_array($aksi, ['create', 'update', 'delete'], true)) {
+        if (!$admin) { http_response_code(403); exit('Akses ditolak.'); }
+        $tabel = input('tabel');
+        if (!isset($TABEL[$tabel])) { http_response_code(400); exit('Tabel tidak dikenal.'); }
+        handler_crud($tabel, $TABEL[$tabel], $aksi);
+    }
+    if ($aksi === 'status') {
+        if (!$admin) { http_response_code(403); exit('Akses ditolak.'); }
+        handler_status();
+    }
+    if ($aksi === 'verifikasi_berkas') {
+        if (!$admin) { http_response_code(403); exit('Akses ditolak.'); }
+        handler_verifikasi_berkas();
+    }
+    if ($aksi !== 'lacak') { http_response_code(400); exit('Aksi tidak dikenal.'); }
+}
+
+$logoSby = glob(ROOT_DIR . '/assets/logo-surabaya.*')[0] ?? '';
+$srcLogo = $logoSby ? 'assets/' . basename($logoSby) . '?v=' . filemtime($logoSby) : '';
+
+/* Halaman Cetak Output Dokumen Resmi */
+if (isset($_GET['cetak_dokumen'])) {
+    require ROOT_DIR . '/views/cetak_dokumen.php';
+}
+
+/* Penentuan View Halaman */
+if (isset($TABEL[$page]) || $page === 'dashboard') {
+    if (!$admin) alihkan('index.php?page=login');
+    $view = isset($TABEL[$page]) ? 'tabel' : 'dashboard';
+    if ($view === 'tabel' && ($_GET['export'] ?? '') === 'csv') ekspor_csv($page, $TABEL[$page]);
+} elseif ($page === 'login') {
+    if ($admin) alihkan('index.php?page=dashboard');
+    $view = 'login';
+} else {
+    $view = 'beranda';
+    if ($page !== 'beranda') { http_response_code(404); $page = 'beranda'; }
+}
+
+$flash     = $_SESSION['flash'] ?? null;
+$lama      = $_SESSION['lama'] ?? [];
+$tiket     = $_SESSION['tiket'] ?? null;
+$lacakAuto = $_SESSION['lacak_kata'] ?? null;
+unset($_SESSION['flash'], $_SESSION['lama'], $_SESSION['tiket'], $_SESSION['lacak_kata']);
+
+require ROOT_DIR . '/views/layout.php';
